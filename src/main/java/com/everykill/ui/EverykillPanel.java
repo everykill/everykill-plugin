@@ -1683,7 +1683,7 @@ public class EverykillPanel extends PluginPanel
 			{
 				try
 				{
-					final int price = itemManager.getItemPrice(id);
+					final int price = (int) Math.min(itemManager.getItemPrice(id), Integer.MAX_VALUE);
 					if (price > 0)
 					{
 						priceCache.put(id, price);

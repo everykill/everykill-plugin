@@ -448,7 +448,9 @@ public class EverykillPlugin extends Plugin
 	{
 		try
 		{
-			return itemManager.getItemPrice(itemId);
+			// getItemPrice went to long upstream. drops store int and no single item
+			// is worth 2.1b, so clamp instead of widening the wire format.
+			return (int) Math.min(itemManager.getItemPrice(itemId), Integer.MAX_VALUE);
 		}
 		catch (RuntimeException | AssertionError e)
 		{
