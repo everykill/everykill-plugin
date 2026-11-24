@@ -26,7 +26,7 @@ package com.everykill.model;
  *
  * <h2>Why it isn't a general mechanism</h2>
  *
- * Gage audited all 1,279 monsters for one id carrying two combat levels. These four are
+ * An audit of all 1,279 monsters for one id carrying two combat levels found these four are
  * the only difficulty variants. The single other hit was Zombie (13 vs 24), an ordinary
  * level variant rather than a difficulty you opt into — it stays merged.
  *

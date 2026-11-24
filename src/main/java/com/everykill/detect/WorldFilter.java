@@ -101,7 +101,7 @@ public class WorldFilter
 	/**
 	 * The current world's types, lowercase, for the wire.
 	 *
-	 * <p>Gage's format: lowercase RuneLite enum names, an empty list meaning a plain
+	 * <p>The site's format: lowercase RuneLite enum names, an empty list meaning a plain
 	 * free world. That is deliberately different from the server's null, which means
 	 * "a client that never told us".
 	 *

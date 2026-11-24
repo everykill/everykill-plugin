@@ -178,9 +178,15 @@ public class UploadService
 
 		executor.execute(() ->
 		{
-			if (identity.getClientId() == null)
+			if (identity.needsLoad())
 			{
 				identity.load(uploadHost());
+			}
+			if (identity.getClientId() == null)
+			{
+				// recovering at the login screen would bind the code to no account.
+				status = "Log in first, then recover";
+				return;
 			}
 
 			status = "Recovering...";
@@ -223,10 +229,23 @@ public class UploadService
 			return;
 		}
 
+		// stamped now, on the client thread, while we still know whose kill it is.
+		final String profile = identity.currentProfile();
 		synchronized (pending)
 		{
-			pending.add(kill);
+			pending.add(kill, profile);
 		}
+	}
+
+	/**
+	 * Another account logged in (or out). Drop what we cached about the old one and
+	 * flush soon, so the new account registers without waiting out the 180s timer.
+	 */
+	public void onProfileChanged()
+	{
+		unlocks = null;
+		publishedState = false;
+		executor.schedule(this::flush, 5, TimeUnit.SECONDS);
 	}
 
 	public void startUp()
@@ -276,9 +295,21 @@ public class UploadService
 
 		try
 		{
-			if (identity.getClientId() == null)
+			// never at the login screen. the first flush used to land there, load the
+			// per-machine id before any profile existed, and keep it for good - so
+			// every account on the pc uploaded as one.
+			if (identity.needsLoad())
 			{
 				identity.load(uploadHost());
+				unlocks = null;
+				publishedState = false;
+			}
+
+			if (identity.getClientId() == null)
+			{
+				status = "Waiting for login";
+				inFlight.set(false);
+				return;
 			}
 
 			if (!identity.isRegistered())
@@ -333,16 +364,18 @@ public class UploadService
 
 	private void sendNextBatch()
 	{
+		// only this identity's kills. another account's wait for it to log back in.
+		final String profile = identity.loadedProfile();
 		final List<KillRecord> batch;
 		synchronized (pending)
 		{
-			if (pending.isEmpty())
+			batch = pending.peekBatch(profile);
+			if (batch.isEmpty())
 			{
 				status = "Up to date";
 				inFlight.set(false);
 				return;
 			}
-			batch = pending.peekBatch();
 		}
 
 		status = "Sending " + batch.size();
@@ -381,9 +414,12 @@ public class UploadService
 					pending.acknowledge(batch);
 				}
 
-				status = pending.isEmpty()
-					? "Up to date"
-					: pending.size() + " waiting";
+				final int left;
+				synchronized (pending)
+				{
+					left = pending.sizeFor(profile);
+				}
+				status = left == 0 ? "Up to date" : left + " waiting";
 				inFlight.set(false);
 			},
 			retryAfterSeconds ->

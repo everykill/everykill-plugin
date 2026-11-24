@@ -12,7 +12,7 @@ import org.junit.Test;
 /**
  * Which worlds' kills reach the leaderboard.
  *
- * <p>Found by Gage: nothing recorded the world, so a Deadman kill was indistinguishable
+ * <p>Found during review: nothing recorded the world, so a Deadman kill was indistinguishable
  * from a main-game one. The seasonal npc-id list does not help here — on a Deadman
  * world you kill ordinary monsters with ordinary ids, so only the world type can tell
  * them apart.

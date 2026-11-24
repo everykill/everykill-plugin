@@ -6,7 +6,11 @@ package com.everykill.upload;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -21,7 +25,7 @@ import net.runelite.client.RuneLite;
  * This install's upload identity: a random client id, and the token it earned.
  *
  * <p><b>The RSN never leaves the client.</b> The original plan was a salted hash of the
- * account computed here, and Gage was right to reject it: the plugin is open source, so
+ * account computed here, and the server was right to reject it: the plugin is open source, so
  * the salt ships in a public jar, and a public salt is not a salt. RSNs are not secret
  * and there are not many — anyone could pull names off the hiscores, hash them with the
  * published salt and reverse the whole database.
@@ -42,6 +46,8 @@ public class UploadIdentity
 	// written into the shared file once a profile adopts its id, so a second game
 	// account on the same machine knows the id is taken and mints its own.
 	private static final String KEY_CLAIMED = "claimedBy";
+	// salted tag of the rs profile that owns the file. see AccountTag.
+	private static final String KEY_CLAIMED_FOR = "claimedFor";
 	/**
 	 * Install-local salt for the account tag. Generated once, never uploaded -
 	 * it is the only thing stopping the tag from being a reversible account id.
@@ -85,6 +91,10 @@ public class UploadIdentity
 	private String salt;
 
 	private String host;
+
+	// the rs profile this identity was loaded for. null = loaded before login or
+	// with no synced store, i.e. not tied to any account yet.
+	private String loadedFor;
 
 	@Inject
 	public UploadIdentity(ConfigManager configManager)
@@ -158,6 +168,32 @@ public class UploadIdentity
 	 */
 	public synchronized void load(String currentHost)
 	{
+		// two clients launched together both read an unclaimed file and both adopt
+		// it. an os lock on a sidecar file makes read-check-claim one step across
+		// processes. best effort: no lock is the old behaviour, not a crash.
+		final Path lockPath = path.resolveSibling(FILE + ".lock");
+		try
+		{
+			Files.createDirectories(path.getParent());
+			try (FileChannel ch = FileChannel.open(lockPath,
+				StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+				FileLock ignored = ch.lock())
+			{
+				loadLocked(currentHost);
+				return;
+			}
+		}
+		catch (IOException | OverlappingFileLockException e)
+		{
+			log.debug("everykill: could not lock the identity file, loading without it", e);
+		}
+		loadLocked(currentHost);
+	}
+
+	private void loadLocked(String currentHost)
+	{
+		loadedFor = synced != null && synced.available() ? synced.profileKey() : null;
+
 		final Properties props = new Properties();
 
 		if (Files.exists(path))
@@ -230,19 +266,26 @@ public class UploadIdentity
 		{
 			// an id in the file and nothing for this profile: either an existing
 			// single-account user updating, or a second account on that user's
-			// machine. the claim marker says which.
-			final String claimedBy = props.getProperty(KEY_CLAIMED);
-			if (claimedBy == null)
+			// machine. the claim says which.
+			//
+			// claimedBy only ever held the client id itself, and every register
+			// wrote it, so on a real install it says nothing about WHICH account
+			// owns the file. old installs registered at the login screen too, so
+			// none of them have a per-profile id either - read as "claimed" they'd
+			// all lose their history on update. the claim that counts now is
+			// claimedFor, the salted tag of the profile. no claimedFor = legacy
+			// file, and the first account to log in after the update keeps it.
+			final String claimedFor = props.getProperty(KEY_CLAIMED_FOR);
+			final String mine = myTag();
+			if (claimedFor == null || claimedFor.equals(mine))
 			{
-				// unclaimed, so this profile adopts it and keeps its history. the
-				// common case by a mile - almost everyone plays one account.
 				log.debug("everykill: adopting the shared identity for this profile");
 				mirrorToConfig();
 				claimFile(props);
 			}
 			else
 			{
-				// already claimed by another profile. minting fresh is what stops two
+				// another account owns it. minting fresh is what stops two
 				// accounts stacking onto one leaderboard row.
 				log.debug("everykill: shared identity is claimed, minting a new one");
 				clientId = null;
@@ -326,6 +369,11 @@ public class UploadIdentity
 		try
 		{
 			props.setProperty(KEY_CLAIMED, clientId);
+			final String tag = myTag();
+			if (tag != null)
+			{
+				props.setProperty(KEY_CLAIMED_FOR, tag);
+			}
 
 		// the salt has to survive too. save() rebuilds the file from scratch, and
 		// a salt that changes is an account tag that changes - the server would see
@@ -357,6 +405,13 @@ public class UploadIdentity
 	 */
 	public synchronized String accountTag()
 	{
+		return myTag();
+	}
+
+	// the profile key is base64 of the jagex account hash, so this is keyed per
+	// account (client.getAccountHash) without ever holding the raw hash.
+	private String myTag()
+	{
 		if (synced == null || !synced.available())
 		{
 			return null;
@@ -367,7 +422,9 @@ public class UploadIdentity
 			salt = newClientId();
 		}
 
-		return AccountTag.of(synced.profileKey(), salt);
+		// the profile we loaded for, not whoever is on screen now. a register that
+		// comes back after a relog must not stamp the new account onto this id.
+		return AccountTag.of(loadedFor != null ? loadedFor : synced.profileKey(), salt);
 	}
 
 	private static String newClientId()
@@ -381,6 +438,39 @@ public class UploadIdentity
 			sb.append(String.format("%02x", b));
 		}
 		return sb.toString();
+	}
+
+	/** The logged-in rs profile right now, or null at the login screen. */
+	public String currentProfile()
+	{
+		return synced == null ? null : synced.profileKey();
+	}
+
+	/** The rs profile the loaded identity belongs to, or null if none. */
+	public synchronized String loadedProfile()
+	{
+		return loadedFor;
+	}
+
+	/**
+	 * Whether the loaded identity is the wrong one for whoever is logged in.
+	 *
+	 * <p>True when nothing is loaded yet, or another account has logged in since.
+	 * False at the login screen: no profile means nothing to load for, and loading
+	 * then is how every account on a pc ended up on the per-machine id.
+	 */
+	public synchronized boolean needsLoad()
+	{
+		final String now = currentProfile();
+		if (synced == null)
+		{
+			return clientId == null;
+		}
+		if (now == null)
+		{
+			return false;
+		}
+		return clientId == null || !now.equals(loadedFor);
 	}
 
 	public synchronized String getClientId()
@@ -448,6 +538,17 @@ public class UploadIdentity
 		// without re-stamping the claim a save would wipe it and the next game account
 		// on this machine would adopt the id - which is the bug, back again.
 		props.setProperty(KEY_CLAIMED, clientId);
+		final String tag = myTag();
+		if (tag != null)
+		{
+			props.setProperty(KEY_CLAIMED_FOR, tag);
+		}
+		// the salt too. dropping it here meant a new salt on the next load, so a
+		// new account tag, and the claim above would stop matching its own owner.
+		if (salt != null)
+		{
+			props.setProperty(KEY_SALT, salt);
+		}
 
 		mirrorToConfig();
 
@@ -510,6 +611,7 @@ public class UploadIdentity
 		clientId = null;
 		token = null;
 		recoveryCode = null;
+		loadedFor = null;
 
 		try
 		{

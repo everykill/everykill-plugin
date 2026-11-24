@@ -44,6 +44,7 @@ import net.runelite.api.events.ScriptPreFired;
 import net.runelite.api.events.StatChanged;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.RuneScapeProfileChanged;
 import net.runelite.client.events.OverlayMenuClicked;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
@@ -306,6 +307,14 @@ public class EverykillPlugin extends Plugin
 		log.debug("session counters reset from the overlay menu");
 	}
 
+	// fires on login, logout and account switch. the upload identity follows the
+	// profile the same way the ledger does.
+	@Subscribe
+	public void onRuneScapeProfileChanged(RuneScapeProfileChanged event)
+	{
+		uploadService.onProfileChanged();
+	}
+
 	@Subscribe
 	public void onGameStateChanged(GameStateChanged event)
 	{
@@ -357,7 +366,7 @@ public class EverykillPlugin extends Plugin
 
 		// stamped here, at kill time. a world hop mid-session changes the answer and a
 		// value cached at login would tag the new world's kills with the old world's
-		// types - gage flagged exactly that.
+		// types - the site flagged exactly that.
 		onKill(attachLoot(kill, reported, accountType())
 			.withWorldTypes(worldFilter.currentTypes()));
 	}

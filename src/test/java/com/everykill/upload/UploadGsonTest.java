@@ -116,7 +116,7 @@ public class UploadGsonTest
 	@Test
 	public void aPlainFreeWorldSendsAnEmptyArrayNotNull()
 	{
-		// gage distinguishes [] - "a plain free world" - from null, which means "a
+		// the server distinguishes [] - "a plain free world" - from null, which means "a
 		// client that never told us". sending null for a free world would look like
 		// an out-of-date plugin.
 		final JsonObject json = serialise(kill(Confidence.UNCONTESTED, LootConfidence.NONE));
@@ -129,9 +129,9 @@ public class UploadGsonTest
 	@Test
 	public void awakenedReachesTheWire()
 	{
-		// gage can't derive this - his leaderboard rollup is keyed (account_id, npc_id)
+		// the server can't derive this - the leaderboard rollup is keyed (account_id, npc_id)
 		// and collapses awakened into the post-quest row before any query runs. if the
-		// field doesn't serialise, the board he's building can never exist.
+		// field doesn't serialise, the board can never exist.
 		final KillRecord k = new KillRecord("e1", 12223, "Vardorvis", 1136, 6556,
 			Confidence.UNCONTESTED, DeathSignal.OBSERVED, 300, 0, 40, 30, 42,
 			1_756_100_000_000L, Collections.emptyList(), LootConfidence.NONE, 250,

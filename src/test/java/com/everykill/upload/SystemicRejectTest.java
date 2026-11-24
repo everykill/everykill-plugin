@@ -41,7 +41,7 @@ public class SystemicRejectTest
 	@Test
 	public void aWholeBatchRejectedForOneReasonIsSystemic()
 	{
-		// pasted from the server's own response in from-gage-ingest-handbook.md
+		// pasted from the server's own response shape
 		final String body = "{\"stored\":true,\"accepted\":0,\"duplicate\":0,\"rejected\":2,"
 			+ "\"results\":[{\"eventId\":\"s1\",\"status\":\"rejected\","
 			+ "\"reason\":\"grade 'UNCONTESTED' is not a known grade\"},"

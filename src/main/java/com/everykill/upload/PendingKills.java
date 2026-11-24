@@ -7,8 +7,13 @@ package com.everykill.upload;
 import com.everykill.model.KillRecord;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * Kills waiting to be uploaded.
@@ -42,19 +47,40 @@ public class PendingKills
 	 */
 	public static final int BATCH_SIZE = 50;
 
-	private final Deque<KillRecord> pending = new ArrayDeque<>();
+	// each kill remembers which rs profile it happened on. one queue serves every
+	// account that logs in on this client, and without the stamp a logout/login
+	// inside the flush window sent account A's kills with account B's token.
+	private static final class Entry
+	{
+		final KillRecord kill;
+		final String profile;
+
+		Entry(KillRecord kill, String profile)
+		{
+			this.kill = kill;
+			this.profile = profile;
+		}
+	}
+
+	private final Deque<Entry> pending = new ArrayDeque<>();
 
 	private int dropped;
 
-	/** Queues a kill. Drops the oldest if that would overflow. */
+	/** Queues a kill with no account attached. Any account may send it. */
 	public void add(KillRecord kill)
+	{
+		add(kill, null);
+	}
+
+	/** Queues a kill for one rs profile. Drops the oldest if that would overflow. */
+	public void add(KillRecord kill, String profile)
 	{
 		while (pending.size() >= MAX_PENDING)
 		{
 			pending.pollFirst();
 			dropped++;
 		}
-		pending.addLast(kill);
+		pending.addLast(new Entry(kill, profile));
 	}
 
 	/**
@@ -65,31 +91,66 @@ public class PendingKills
 	 */
 	public List<KillRecord> peekBatch()
 	{
+		return peekBatch(null, true);
+	}
+
+	/**
+	 * The next batch belonging to one profile, oldest first.
+	 *
+	 * <p>Unstamped kills ride with whoever asks. Kills from another profile wait
+	 * until that account logs in again; they are never sent under this one.
+	 */
+	public List<KillRecord> peekBatch(String profile)
+	{
+		return peekBatch(profile, false);
+	}
+
+	private List<KillRecord> peekBatch(String profile, boolean any)
+	{
 		final List<KillRecord> batch = new ArrayList<>(Math.min(BATCH_SIZE, pending.size()));
-		for (KillRecord kill : pending)
+		for (Entry e : pending)
 		{
 			if (batch.size() >= BATCH_SIZE)
 			{
 				break;
 			}
-			batch.add(kill);
+			if (any || e.profile == null || Objects.equals(e.profile, profile))
+			{
+				batch.add(e.kill);
+			}
 		}
 		return batch;
+	}
+
+	/** How many queued kills this profile can send. */
+	public int sizeFor(String profile)
+	{
+		int n = 0;
+		for (Entry e : pending)
+		{
+			if (e.profile == null || Objects.equals(e.profile, profile))
+			{
+				n++;
+			}
+		}
+		return n;
 	}
 
 	/**
 	 * Removes a batch the server accepted.
 	 *
-	 * <p>Matches on identity from the front rather than trusting the caller's list to
-	 * still line up — kills can have been added while the request was in flight.
+	 * <p>Matches on object identity rather than position. A per-profile batch can skip
+	 * over another account's kills, so what was sent is not always the head.
 	 */
 	public void acknowledge(List<KillRecord> sent)
 	{
-		for (KillRecord kill : sent)
+		final Set<KillRecord> done = Collections.newSetFromMap(new IdentityHashMap<>());
+		done.addAll(sent);
+		for (Iterator<Entry> it = pending.iterator(); it.hasNext(); )
 		{
-			if (!pending.isEmpty() && pending.peekFirst() == kill)
+			if (done.contains(it.next().kill))
 			{
-				pending.pollFirst();
+				it.remove();
 			}
 		}
 	}
@@ -118,7 +179,12 @@ public class PendingKills
 	/** Everything queued, oldest first — for persisting across a restart. */
 	public List<KillRecord> snapshot()
 	{
-		return new ArrayList<>(pending);
+		final List<KillRecord> out = new ArrayList<>(pending.size());
+		for (Entry e : pending)
+		{
+			out.add(e.kill);
+		}
+		return out;
 	}
 
 	/** Restores a persisted queue. Replaces whatever is held. */

@@ -53,7 +53,7 @@ public class BossVariantTest
 	@Test
 	public void everyOtherMonsterIsUntagged()
 	{
-		// gage audited all 1,279 monsters: these four are the only difficulty variants.
+		// an audit of all 1,279 monsters found these four are the only difficulty variants.
 		// zombie (13 vs 24) is an ordinary level variant and stays merged.
 		Assert.assertNull(BossVariant.of(7271, 56));
 		Assert.assertNull(BossVariant.of(26, 13));
