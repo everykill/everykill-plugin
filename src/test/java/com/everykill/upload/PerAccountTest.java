@@ -163,6 +163,46 @@ public class PerAccountTest
 	}
 
 	@Test
+	public void mergedPcWithTheIdMirroredOnBothAccountsSplits() throws IOException
+	{
+		// old builds mirrored the shared id into every profile that saved while
+		// logged in, so on a pc that already merged both accounts carry it.
+		final String shared = "e918fe648dd5491486c3ccc581cd2d40";
+		final Path path = file();
+		Files.createDirectories(path.getParent());
+		Files.write(path, ("clientId=" + shared + "\nclaimedBy=" + shared
+			+ "\ntoken=old-token\nhost=" + HOST + "\n").getBytes());
+
+		final Client c = new Client();
+		c.profile = "rsprofile.main";
+		c.put("uploadClientId", shared);
+		c.profile = "rsprofile.alt";
+		c.put("uploadClientId", shared);
+
+		c.profile = "rsprofile.main";
+		final UploadIdentity id = new UploadIdentity(path, c);
+		id.load(HOST);
+		Assert.assertEquals("first in keeps the history", shared, id.getClientId());
+		Assert.assertEquals("old-token", id.getToken());
+		id.save("token-main", null, HOST);
+
+		c.profile = "rsprofile.alt";
+		id.load(HOST);
+		Assert.assertNotEquals("alt must stop riding the main's id", shared, id.getClientId());
+		Assert.assertNull(id.getToken());
+		final String alt = id.getClientId();
+		id.save("token-alt", null, HOST);
+
+		c.profile = "rsprofile.main";
+		id.load(HOST);
+		Assert.assertEquals(shared, id.getClientId());
+
+		c.profile = "rsprofile.alt";
+		id.load(HOST);
+		Assert.assertEquals("alt keeps its new id across relogs", alt, id.getClientId());
+	}
+
+	@Test
 	public void saveKeepsTheSaltSoTheClaimStillMatches() throws IOException
 	{
 		final Path path = file();

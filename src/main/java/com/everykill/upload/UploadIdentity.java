@@ -261,6 +261,26 @@ public class UploadIdentity
 			recoveryCode = null;
 			host = null;
 		}
+		else if (canSeeProfiles && profileId != null && profileId.equals(clientId))
+		{
+			// older builds mirrored the file's id into whichever profile was logged
+			// in when it saved, so a merged pc can have the same id on both
+			// accounts. the claim breaks the tie, same rule as the branch below.
+			final String claimedFor = props.getProperty(KEY_CLAIMED_FOR);
+			if (claimedFor == null)
+			{
+				claimFile(props);
+			}
+			else if (!claimedFor.equals(myTag()))
+			{
+				log.debug("everykill: this profile only had a stale copy of another account's id");
+				synced.remove(CONFIG_KEY);
+				clientId = null;
+				token = null;
+				recoveryCode = null;
+				host = null;
+			}
+		}
 		else if (canSeeProfiles && clientId != null && clientId.length() == 32
 			&& profileId == null)
 		{
